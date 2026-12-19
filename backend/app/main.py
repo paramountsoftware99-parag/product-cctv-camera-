@@ -52,11 +52,13 @@ def health():
 
 @app.on_event("startup")
 def bootstrap():
-    if s.environment == "production" and (s.secret_key == "dev-only-change-me" or not s.encryption_key):
-        raise RuntimeError("SECRET_KEY and ENCRYPTION_KEY must be set in production")
-    from app.ai.registry import seed_providers
+    if s.environment == "production" and (s.secret_key in ("dev-only-change-me", "CHANGE_ME") or len(s.secret_key) < 32
+                                           or not s.encryption_key or s.encryption_key == "CHANGE_ME"):
+        raise RuntimeError("Set a random SECRET_KEY (32+ characters) and ENCRYPTION_KEY in production (see backend/.env.example)")
+    from app.ai.registry import seed_providers, BOOTSTRAP_LOCK
     with system_session() as db:
         seed_providers(db)
+        db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": BOOTSTRAP_LOCK})
         if s.bootstrap_super_admin_password and not db.scalar(select(User).where(User.is_super_admin.is_(True))):
             db.add(User(email=s.bootstrap_super_admin_email.lower(), username="superadmin", full_name="Platform Super Admin",
                         password_hash=hash_password(s.bootstrap_super_admin_password), is_super_admin=True))

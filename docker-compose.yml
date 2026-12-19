@@ -12,13 +12,17 @@ services:
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U stock -d stockai"], interval: 5s, retries: 20 }
   api:
-    build: ./backend
+    build: &api_build
+      context: ./backend
+      args: { WITH_YOLO: "${WITH_YOLO:-0}" }   # set WITH_YOLO=1 in .env to add the YOLO provider (~1 GB more)
+    image: stocksense-api
     restart: unless-stopped
     env_file: ./backend/.env
     depends_on: { db: { condition: service_healthy } }
     volumes: [data:/data]
   worker:
-    build: ./backend
+    build: *api_build
+    image: stocksense-api
     restart: unless-stopped
     env_file: ./backend/.env
     command: ["python", "-m", "app.worker.main"]
@@ -26,9 +30,10 @@ services:
     volumes: [data:/data]
   web:
     build: ./frontend
+    image: stocksense-web
     restart: unless-stopped
     depends_on: [api]
-    ports: ["8080:80"]
+    ports: ["${WEB_PORT:-8080}:80"]
 volumes:
   pgdata: {}
   data: {}

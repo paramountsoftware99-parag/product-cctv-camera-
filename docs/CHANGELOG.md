@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-19
+- Laptop camera **scan station** mode: hold a product up to the camera, counted once per presentation;
+  Stock In / Stock Out / Review switch and beep on the camera tile; "Use this laptop's camera" one-click setup.
+- One-click start/stop for Windows (`START-STOCKSENSE.bat`) and Mac (`START-STOCKSENSE.command`) with Docker Desktop.
+- Docker: API image no longer needs system packages unless YOLO is enabled (`WITH_YOLO`, default 0).
+- Fixed: two API processes creating the first Super Admin at the same moment crashed the first start;
+  the worker now waits for database migrations; production refuses placeholder keys.
+- 41 automated tests.
+
 ## 0.2.0 — 2026-12-19
 - Several background workers can share the cameras (`WORKER_SHARD_COUNT`, `WORKER_SHARD_INDEX`, `WORKER_ROLES`);
   Super Admin → Technology shows each worker's heartbeat.

@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, EmailStr
 from sqlalchemy import select, func
 
 from app.adapters.storage.factory import get_storage
-from app.ai.registry import AI_PROVIDERS, OTHER_PROVIDERS, build_provider, model_cache
+from app.ai.registry import AI_PROVIDERS, OTHER_PROVIDERS, YOLO_AVAILABLE, build_provider, model_cache
 from app.core.audit import audit
 from app.core.deps import Ctx, require, require_super, authenticated
 from app.core.security import encrypt_secret, decrypt_secret
@@ -81,7 +81,8 @@ def _provider_out(p: AIProviderConfig) -> dict:
             "status_message": p.status_message, "version": p.version, "last_tested_at": p.last_tested_at,
             "schema": schema, "secrets_set": {n: bool(stored.get(n)) for n in secret_names},
             "capabilities": cls.capabilities().__dict__ if cls else None,
-            "implementation_status": (cls.status_label if cls else (p.config or {}).get("implementation_status", "implemented")),
+            "implementation_status": ("not installed" if p.key == "yolo" and not YOLO_AVAILABLE else
+                                      cls.status_label if cls else (p.config or {}).get("implementation_status", "implemented")),
             "installed": (p.key in AI_PROVIDERS) if p.category == "ai" else True}
 
 

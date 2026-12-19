@@ -53,6 +53,21 @@ def start(cid: uuid.UUID, ctx: Ctx = Depends(require("capture.manage"))):
     return camera_out(ctx.db, c)
 
 
+@router.put("/capture/cameras/{cid}/movement")
+def set_movement(cid: uuid.UUID, body: dict, ctx: Ctx = Depends(require("capture.manage"))):
+    """Stock In / Stock Out / Review switch for scan-station cameras (operators can flip it at the counter)."""
+    mv = body.get("movement")
+    if mv not in ("in", "out", "review"):
+        raise HTTPException(400, "movement must be in, out or review")
+    c = get_camera(ctx, cid)
+    before = (c.rules or {}).get("default_movement")
+    c.rules = {**(c.rules or {}), "default_movement": mv}
+    c.updated_at = datetime.now(timezone.utc)  # worker reloads camera rules
+    audit(ctx.db, ctx, "capture.movement_changed", "camera", c.id, before=before, after=mv)
+    ctx.db.commit()
+    return camera_out(ctx.db, c)
+
+
 @router.post("/capture/cameras/{cid}/stop")
 def stop(cid: uuid.UUID, ctx: Ctx = Depends(require("capture.manage"))):
     c = get_camera(ctx, cid)

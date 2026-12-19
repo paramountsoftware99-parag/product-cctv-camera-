@@ -236,10 +236,19 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
-    with SessionLocal() as db:
-        set_tenant_context(db, None, True)
-        from app.ai.registry import seed_providers
-        seed_providers(db)
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+    from app.ai.registry import seed_providers
+    for attempt in range(100):  # the API container runs migrations on start: wait for the database to be ready
+        try:
+            with SessionLocal() as db:
+                set_tenant_context(db, None, True)
+                seed_providers(db)
+            break
+        except (OperationalError, ProgrammingError) as e:
+            if attempt == 99:
+                raise
+            log.warning("database not ready yet (%s); retrying in 3 s", str(e).splitlines()[0][:120])
+            time.sleep(3)
     threads = [threading.Thread(target=stream_supervisor, daemon=True)]  # always: heartbeat + recovery
     if "train" in ROLES:
         threads.append(threading.Thread(target=job_loop, args=(["train", "notify"], "training-loop"), daemon=True))

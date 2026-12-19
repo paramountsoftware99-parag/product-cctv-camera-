@@ -283,3 +283,106 @@ class CameraCounter:
             ev.append(Event("unknown", t.id, pid, conf, None, 0, "No confident match", t.bbox))
         ev.append(Event("lost", t.id, pid, conf))
         return ev
+
+
+# ---------------------------------------------------------------------------------------------
+# Scan station (laptop webcam / USB camera / phone at a counter)
+# ---------------------------------------------------------------------------------------------
+DEFAULT_SCAN_BOX = (0.15, 0.10, 0.85, 0.90)  # normalised x1, y1, x2, y2
+
+
+def scan_box_from_areas(areas: list[dict]) -> tuple[float, float, float, float]:
+    """The first enabled counting zone defines the scan box; otherwise the centre of the picture."""
+    for a in areas:
+        if a.get("is_enabled", True) and a.get("area_type") == "counting_zone" and a.get("points"):
+            poly = area_polygon(a)
+            xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+            if max(xs) - min(xs) > 0.05 and max(ys) - min(ys) > 0.05:
+                return min(xs), min(ys), max(xs), max(ys)
+    return DEFAULT_SCAN_BOX
+
+
+class ScanStationCounter:
+    """Counts a product once each time it is held up to the camera.
+
+    A product is counted after it has been confidently identified in `min_frames` consecutive
+    processed frames spanning at least `min_detection_seconds`. It is not counted again while it
+    stays in view; it must disappear for `scan_release_frames` frames first (and the same SKU
+    must respect `scan_cooldown_seconds`). Low-confidence matches are shown but never counted.
+    Movement comes from `default_movement` (the Stock In / Stock Out switch on the camera tile);
+    `review` sends every scan to manual review instead."""
+
+    def __init__(self, rules: dict, areas: list[dict]):
+        self.rules = rules
+        self.box = scan_box_from_areas(areas)
+        self.holding: str | None = None
+        self.track_id: str | None = None
+        self.cand: str | None = None
+        self.cand_since = 0.0
+        self.cand_frames = 0
+        self.cand_confs: list[float] = []
+        self.missing = 0
+        self.last_count: dict[str, float] = {}
+        self.view: dict = {"status": "waiting", "product_id": None, "confidence": 0.0}
+
+    def box_px(self, w: int, h: int) -> tuple[int, int, int, int]:
+        x1, y1, x2, y2 = self.box
+        return int(x1 * w), int(y1 * h), int(x2 * w), int(y2 * h)
+
+    def _reset_candidate(self):
+        self.cand, self.cand_frames, self.cand_confs = None, 0, []
+
+    def update(self, observations: list[Observation], ts: float, frame_size: tuple[int, int]) -> list[Event]:
+        r = self.rules
+        thr, review_thr = float(r["confidence_threshold"]), float(r["review_threshold"])
+        best = max((o for o in observations if o.product_id), key=lambda o: o.confidence, default=None)
+        bbox = self.box_px(*frame_size)
+        events: list[Event] = []
+
+        if best is None or best.confidence < thr:
+            self._reset_candidate()
+            if self.holding:
+                self.missing += 1
+                if self.missing >= int(r.get("scan_release_frames", 3)):
+                    events.append(Event("lost", self.track_id or "", self.holding, reason="product removed"))
+                    self.holding, self.track_id, self.missing = None, None, 0
+            uncertain = best is not None and best.confidence >= review_thr
+            self.view = {"status": "uncertain" if uncertain else ("counted" if self.holding else "waiting"),
+                         "product_id": best.product_id if uncertain else self.holding,
+                         "confidence": best.confidence if best else 0.0}
+            return events
+
+        pid, conf = best.product_id, best.confidence
+        if pid == self.holding:  # still showing the product that was already counted
+            self.missing = 0
+            self.view = {"status": "counted", "product_id": pid, "confidence": conf}
+            return events
+
+        if pid != self.cand:
+            self.cand, self.cand_since, self.cand_frames, self.cand_confs = pid, ts, 0, []
+        self.cand_frames += 1
+        self.cand_confs.append(conf)
+        self.view = {"status": "identifying", "product_id": pid, "confidence": conf}
+        if self.cand_frames < int(r["min_frames"]) or ts - self.cand_since < float(r["min_detection_seconds"]):
+            return events
+
+        # stable identification -> count (once)
+        track_id = f"S{next(_ids)}"
+        avg = sum(self.cand_confs) / len(self.cand_confs)
+        self.holding, self.track_id, self.missing = pid, track_id, 0
+        self._reset_candidate()
+        events.append(Event("track_created", track_id, pid, avg, bbox=bbox))
+        cooldown = float(r.get("scan_cooldown_seconds", 1.5))
+        if ts - self.last_count.get(pid, float("-inf")) < cooldown:
+            events.append(Event("suppressed", track_id, pid, avg, reason="cooldown", bbox=bbox))
+            self.view = {"status": "counted", "product_id": pid, "confidence": conf}
+            return events
+        self.last_count[pid] = ts
+        movement = r.get("default_movement", "in")
+        qty = float(r.get("quantity_per_detection", 1))
+        if movement in ("in", "out"):
+            events.append(Event("count", track_id, pid, avg, movement, qty, "scan station", bbox))
+        else:
+            events.append(Event("review", track_id, pid, avg, None, qty, "Scan station set to review every scan", bbox))
+        self.view = {"status": "counted", "product_id": pid, "confidence": conf}
+        return events

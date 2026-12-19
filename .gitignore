@@ -8,3 +8,4 @@ backend/models_cache/*.pt
 .env
 *.log
 .pytest_cache/
+FIRST-LOGIN.txt

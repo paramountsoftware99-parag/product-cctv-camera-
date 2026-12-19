@@ -25,6 +25,9 @@ DEFAULT_RULES = {
     "unknown_min_frames": 3,           # unknown objects saved only if tracked this many frames
     "track_max_age_seconds": 2.0,
     "track_iou_threshold": 0.25,
+    "capture_mode": "monitoring",      # monitoring (zones/lines) | scan_station (hold product up to the camera)
+    "scan_release_frames": 3,          # scan station: frames without the product before it can be counted again
+    "scan_cooldown_seconds": 1.5,      # scan station: minimum gap between two counts of the same product
 }
 
 

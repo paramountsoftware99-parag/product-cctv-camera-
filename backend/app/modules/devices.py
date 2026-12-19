@@ -47,6 +47,9 @@ class CameraIn(BaseModel):
     process_fps: float = Field(default=2.0, ge=0.2, le=15)
     status: str = Field(default="offline", pattern="^(online|offline|disabled)$")
     browser_device_id: str | None = Field(default=None, max_length=300)  # navigator.mediaDevices deviceId
+    # monitoring: objects moving through zones/lines (CCTV). scan_station: hold a product up to the camera
+    # (laptop/USB/phone at a counter); counted once each time it is presented.
+    capture_mode: str | None = Field(default=None, pattern="^(monitoring|scan_station)$")
 
     @field_validator("device_type")
     @classmethod
@@ -109,6 +112,7 @@ def camera_out(db, c: Camera) -> dict:
             "last_seen_at": d.last_seen_at, "port": c.port, "rtsp_path": c.rtsp_path, "onvif_port": c.onvif_port,
             "onvif_profile": c.onvif_profile, "channel": c.channel, "resolution": c.resolution, "frame_rate": c.frame_rate,
             "process_fps": c.process_fps, "monitoring": c.monitoring, "rules": c.rules,
+            "capture_mode": (c.rules or {}).get("capture_mode", "monitoring"),
             "has_credentials": bool(cred and cred.password_encrypted), "username_set": bool(cred and cred.username_encrypted),
             "browser_device_id": (d.meta or {}).get("browser_device_id"),
             "pull_stream": d.connection_type in PULL_TYPES, "live": (d.meta or {}).get("live"),
@@ -176,7 +180,8 @@ def create_camera(body: CameraIn, ctx: Ctx = Depends(require("devices.manage")))
     ctx.db.flush()
     c = Camera(tenant_id=ctx.tenant_id, device_id=d.id, port=body.port, rtsp_path=body.rtsp_path, onvif_port=body.onvif_port,
                onvif_profile=body.onvif_profile, channel=body.channel, resolution=body.resolution,
-               frame_rate=body.frame_rate, process_fps=body.process_fps, rules={})
+               frame_rate=body.frame_rate, process_fps=body.process_fps,
+               rules={"capture_mode": body.capture_mode} if body.capture_mode else {})
     ctx.db.add(c)
     ctx.db.flush()
     if body.username or body.password:
@@ -201,6 +206,8 @@ def update_camera(cid: uuid.UUID, body: CameraIn, ctx: Ctx = Depends(require("de
     d.meta = meta
     for k in ("port", "rtsp_path", "onvif_port", "onvif_profile", "channel", "resolution", "frame_rate", "process_fps"):
         setattr(c, k, getattr(body, k))
+    if body.capture_mode:
+        c.rules = {**(c.rules or {}), "capture_mode": body.capture_mode}
     if body.username is not None or body.password:
         _save_creds(ctx.db, ctx.tenant_id, c, body.username, body.password)
     audit(ctx.db, ctx, "camera.updated", "camera", c.id, code=d.code, credentials_changed=bool(body.password))
@@ -286,7 +293,11 @@ def snapshot(cid: uuid.UUID, ctx: Ctx = Depends(require("capture.view"))):
 def camera_rules(cid: uuid.UUID, rules: dict, ctx: Ctx = Depends(require("training.manage"))):
     from app.modules.ai_training import validate_rules
     c = get_camera(ctx, cid)
-    c.rules = validate_rules(rules, partial=True)
+    new = validate_rules(rules, partial=True)
+    for keep in ("capture_mode", "default_movement"):  # set from the camera form / tile switch
+        if keep not in new and keep in (c.rules or {}):
+            new[keep] = c.rules[keep]
+    c.rules = new
     audit(ctx.db, ctx, "camera.rules_updated", "camera", c.id, rules=c.rules)
     ctx.db.commit()
     return camera_out(ctx.db, c)

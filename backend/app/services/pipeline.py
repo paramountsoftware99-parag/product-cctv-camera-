@@ -17,7 +17,7 @@ from app.ai.registry import model_cache, active_ai_config
 from app.core.images import store_raw_jpeg
 from app.models import (Camera, CameraArea, ObjectDetection, ObjectTrackingEvent, PendingReview, Product, QRCode,
                         UnknownObject, Device)
-from app.services.counting import CameraCounter, Observation
+from app.services.counting import CameraCounter, Observation, ScanStationCounter
 from app.services.stock import effective_rules, post_transaction, StockError
 
 _qr = cv2.QRCodeDetector()
@@ -82,9 +82,15 @@ def _load_config(db: Session, cam: Camera, sess: CameraSession):
         area_dicts = [{"name": a.name, "area_type": a.area_type, "shape": a.shape, "points": a.points,
                        "direction": a.direction, "is_enabled": a.is_enabled} for a in areas]
         old = sess.counter
-        sess.counter = CameraCounter(rules, area_dicts)
-        if old:  # keep tracks/cooldowns across config edits
-            sess.counter.tracks, sess.counter.last_count = old.tracks, old.last_count
+        if rules.get("capture_mode") == "scan_station":
+            sess.counter = ScanStationCounter(rules, area_dicts)
+            if isinstance(old, ScanStationCounter):  # keep state across config edits (e.g. In/Out switch)
+                for k in ("holding", "track_id", "missing", "last_count"):
+                    setattr(sess.counter, k, getattr(old, k))
+        else:
+            sess.counter = CameraCounter(rules, area_dicts)
+            if isinstance(old, CameraCounter):  # keep tracks/cooldowns across config edits
+                sess.counter.tracks, sess.counter.last_count = old.tracks, old.last_count
         sess.config_stamp = stamp
     return sess.counter.rules
 
@@ -97,6 +103,8 @@ def process_frame(db: Session, cam: Camera, frame: np.ndarray, sess: CameraSessi
     provider_key = active_ai_config(db).key
     h, w = frame.shape[:2]
     sess.frames += 1
+    if isinstance(sess.counter, ScanStationCounter):
+        return _process_scan_frame(db, cam, frame, sess, ts, rules, provider, model, provider_key)
 
     observations: list[Observation] = []
     qr_hits = decode_qr_products(db, tenant_id, frame) if rules.get("qr_in_frames", True) else []
@@ -141,6 +149,47 @@ def process_frame(db: Session, cam: Camera, frame: np.ndarray, sess: CameraSessi
                         "status": status, "product_id": pid, "product_name": names.get(pid, (None,))[0] if pid else None,
                         "sku": names.get(pid, (None, None))[1] if pid else None, "confidence": round(conf, 3),
                         "counted": bool(t.counted)})
+    sess.last_results = results
+    return results
+
+
+def _process_scan_frame(db: Session, cam: Camera, frame: np.ndarray, sess: CameraSession, ts: float, rules: dict,
+                        provider, model, provider_key) -> list[dict]:
+    """Scan station: identify whatever is held inside the scan box (plus any QR code in view)."""
+    h, w = frame.shape[:2]
+    counter: ScanStationCounter = sess.counter
+    bx = counter.box_px(w, h)
+    crop = frame[bx[1]:bx[3], bx[0]:bx[2]]
+    observations: list[Observation] = []
+    if rules.get("qr_in_frames", True):
+        for pid, bbox in decode_qr_products(db, cam.tenant_id, frame):
+            observations.append(Observation(bbox, pid, 1.0, "qr"))
+    if provider.has_index() and crop.size:
+        m = provider.identify_product(crop)
+        pid = resolve_product_id(db, cam.tenant_id, m.product_id) if m else None
+        if pid:
+            observations.append(Observation(bx, pid, float(m.confidence), "scan"))
+    events = counter.update(observations, ts, (w, h))
+    if events and crop.size:
+        sess.crops[events[-1].track_id] = _jpeg(crop)
+    device = db.get(Device, cam.device_id)
+    for e in events:
+        _persist_event(db, cam, device, e, sess, provider_key, model.version if model else None, rules)
+    sess.crops.clear()
+    db.commit()
+    v = counter.view
+    name = sku = None
+    if v["product_id"]:
+        p = db.get(Product, uuid.UUID(v["product_id"]))
+        name, sku = (p.name, p.sku) if p else (None, None)
+    results = [{"track_id": counter.track_id or "scan", "bbox": [bx[0] / w, bx[1] / h, bx[2] / w, bx[3] / h],
+                "status": {"counted": "identified", "identifying": "identified", "uncertain": "review",
+                           "waiting": "scan_box"}[v["status"]],
+                "scan_state": v["status"], "product_id": v["product_id"], "product_name": name, "sku": sku,
+                "confidence": round(float(v["confidence"]), 3), "counted": v["status"] == "counted",
+                "movement": rules.get("default_movement", "in")}]
+    if not provider.has_index():
+        results[0]["note"] = "No trained products yet: train products first"
     sess.last_results = results
     return results
 

@@ -1,9 +1,16 @@
 # Device Setup (step by step, no coding)
 
-## Laptop webcam or USB camera
-1. Plug in the USB camera (if any). Open the app in Chrome, Edge or Safari.
-2. Device Management → *Add Camera* → Camera type *Laptop webcam* or *USB camera*, connection *Browser*.
-3. Save. Start Capture → press *Start* on the camera tile → allow camera permission.
+## Laptop webcam or USB camera (scan station)
+1. Open the app in Chrome, Edge or Safari on the laptop (http://localhost:8080 when you run it on the laptop).
+2. Start Capture → **Use this laptop's camera** (or Device Management → *Add Camera* → *Laptop webcam* /
+   *USB camera*, connection *Browser*, counting *Scan station*).
+3. Press *Start* on the camera tile and allow camera access. A box appears on the picture.
+4. Choose **Stock In** or **Stock Out** on the tile. Hold a trained product inside the box for about a second:
+   you hear a beep and the tile shows "✓ SKU counted". Take it away before showing the next one.
+   Holding it longer never counts it twice. Choose **Review** to send every scan to manual review instead.
+5. Tips: good light, plain background, product filling most of the box. If the tile says "Not sure", add
+   more photos of that product taken with this camera and press *Train* again.
+   To move the box, draw a *Counting zone* rectangle under Device Management → camera → Detection Areas.
    If you have several cameras, pick the right one from the tile's camera list.
 
 ## Android or iPhone camera

@@ -109,3 +109,64 @@ def test_segment_crossing_geometry():
     assert segment_crossing((0.5, 0), (0.5, 1), (0.4, 0.5), (0.6, 0.5)) != 0
     assert segment_crossing((0.5, 0), (0.5, 1), (0.4, 0.5), (0.45, 0.5)) == 0
     assert segment_crossing((0.5, 0), (0.5, 0.4), (0.4, 0.8), (0.6, 0.8)) == 0  # passes beyond segment end
+
+
+# ------------------------------------------------------------------ scan station
+from app.services.counting import ScanStationCounter  # noqa: E402
+
+SCAN_RULES = {**R, "capture_mode": "scan_station", "min_frames": 2, "min_detection_seconds": 0.4,
+              "scan_release_frames": 3, "scan_cooldown_seconds": 1.5, "default_movement": "in"}
+
+
+def _scan(c, seq, t0=0.0, dt=0.5):
+    """seq: list of (product_id or None, confidence). Returns count events."""
+    out = []
+    for i, (pid, conf) in enumerate(seq):
+        obs = [Observation((100, 100, 500, 400), pid, conf)] if pid else []
+        out += [e for e in c.update(obs, t0 + i * dt, (640, 480)) if e.kind in ("count", "review")]
+    return out
+
+
+def test_scan_station_counts_once_while_product_held():
+    c = ScanStationCounter(SCAN_RULES, [])
+    ev = _scan(c, [("A", 0.9)] * 20)
+    assert len(ev) == 1 and ev[0].product_id == "A" and ev[0].movement == "in"
+
+
+def test_scan_station_counts_again_after_product_removed():
+    c = ScanStationCounter(SCAN_RULES, [])
+    seq = [("A", 0.9)] * 4 + [(None, 0)] * 4 + [("A", 0.9)] * 4 + [(None, 0)] * 4 + [("B", 0.8)] * 4
+    ev = _scan(c, seq)
+    assert [e.product_id for e in ev] == ["A", "A", "B"]
+
+
+def test_scan_station_brief_dropout_does_not_double_count():
+    c = ScanStationCounter(SCAN_RULES, [])
+    seq = [("A", 0.9)] * 4 + [(None, 0)] * 2 + [("A", 0.9)] * 4  # 2 missed frames < release 3
+    assert len(_scan(c, seq)) == 1
+
+
+def test_scan_station_ignores_low_confidence_and_single_frames():
+    c = ScanStationCounter(SCAN_RULES, [])
+    assert _scan(c, [("A", 0.5)] * 10) == []  # between review and confidence threshold: shown, not counted
+    assert c.view["status"] == "uncertain"
+    c2 = ScanStationCounter(SCAN_RULES, [])
+    assert _scan(c2, [("A", 0.9), (None, 0)] * 6) == []  # never stable for 2 frames
+
+
+def test_scan_station_cooldown_and_out_and_review_modes():
+    c = ScanStationCounter(SCAN_RULES, [])
+    # removed and shown again very quickly: blocked by the 1.5 s cooldown
+    seq = [("A", 0.9)] * 3 + [(None, 0)] * 3 + [("A", 0.9)] * 3
+    assert len(_scan(c, seq, dt=0.2)) == 1
+    out = ScanStationCounter({**SCAN_RULES, "default_movement": "out"}, [])
+    assert _scan(out, [("A", 0.9)] * 3)[0].movement == "out"
+    rv = ScanStationCounter({**SCAN_RULES, "default_movement": "review"}, [])
+    assert _scan(rv, [("A", 0.9)] * 3)[0].kind == "review"
+
+
+def test_scan_box_uses_counting_zone():
+    from app.services.counting import scan_box_from_areas, DEFAULT_SCAN_BOX
+    assert scan_box_from_areas([]) == DEFAULT_SCAN_BOX
+    box = scan_box_from_areas([{"area_type": "counting_zone", "shape": "rectangle", "points": [[0.2, 0.3], [0.6, 0.7]]}])
+    assert box == (0.2, 0.3, 0.6, 0.7)

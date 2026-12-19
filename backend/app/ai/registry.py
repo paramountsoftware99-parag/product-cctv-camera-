@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import threading
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.ai.base import AIProvider
@@ -22,7 +22,8 @@ AI_PROVIDERS: dict[str, type[AIProvider]] = {
 try:  # YOLO is optional (needs ultralytics + torch)
     from app.ai.providers.yolo import YOLOProvider
     AI_PROVIDERS[YOLOProvider.key] = YOLOProvider
-    YOLO_AVAILABLE = True
+    import importlib.util as _ilu
+    YOLO_AVAILABLE = _ilu.find_spec("ultralytics") is not None
 except Exception:  # noqa: BLE001
     YOLO_AVAILABLE = False
 
@@ -45,7 +46,11 @@ OTHER_PROVIDERS = {
 }
 
 
+BOOTSTRAP_LOCK = 724501  # advisory lock: API workers and background workers start at the same time
+
+
 def seed_providers(db: Session) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": BOOTSTRAP_LOCK})
     existing = {(p.category, p.key) for p in db.scalars(select(AIProviderConfig))}
     for key, cls in AI_PROVIDERS.items():
         if ("ai", key) not in existing:

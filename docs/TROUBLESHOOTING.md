@@ -10,6 +10,10 @@
 | Product shows *Pending* after adding images | Images are not learned until you train | AI Chatbot Training → Product / Object Training → *Train*. |
 | Training *Failed* | No readable images, or provider not configured | Read the error on the job, fix (add clearer images / configure provider), press *Retry*. |
 | Products identified as *Unknown* | Too few or poor reference images; threshold too high; lighting differs | Add 5–10 photos per product from different angles under the shop's lighting, retrain; lower the confidence threshold slightly in Stock Calculation rules. Assign unknown objects to products and retrain. |
+| Laptop camera never counts | Products not trained, or product too small/dark in the box | Train first (tile says "No trained products yet"); fill the box with the product; improve light; check the tile switch is Stock In/Out, not Review. |
+| Laptop camera says "Not sure" | Match below the confidence threshold | Add photos taken with this camera and retrain, or lower the confidence threshold a little in Stock Calculation. |
+| START-STOCKSENSE says Docker is not running | Docker Desktop closed | Open Docker Desktop, wait for "running", double-click START again. |
+| Port 8080 already in use | Another program uses it | Change `WEB_PORT=8090` in `./.env` (and the two `localhost:8080` lines in `backend/.env`), start again. |
 | Stock counted twice | Lines/zones too wide, cooldown too short | Draw an entry/exit line across the passage, raise cooldown and minimum duration in Stock Calculation rules. |
 | Nothing counted | No counting zone/line, monitoring off, worker not running | Draw areas; press Start; check the *Background worker* banner on Super Admin → Technology. |
 | "Plan limit reached" | Company's subscription limit for products/cameras/users | Super Admin → Companies → edit limits. |

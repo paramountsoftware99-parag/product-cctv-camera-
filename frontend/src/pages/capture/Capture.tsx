@@ -9,8 +9,33 @@ import { Badge, Empty, ErrorBox, PageHeader, PageLoader, useAsync, useToast } fr
 
 const PUSH = ['browser', 'mobile']
 
+const MV: Record<string, string> = { in: 'Stock In', out: 'Stock Out', review: 'Review' }
+
+function beep() {
+  try {
+    const C = (window as any).AudioContext || (window as any).webkitAudioContext
+    const ctx = new C(); const o = ctx.createOscillator(); const g = ctx.createGain()
+    o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.12)
+    setTimeout(() => ctx.close(), 400)
+  } catch { /* audio not available */ }
+}
+
+function ScanOverlay({ r }: { r: any }) {
+  const [x1, y1, x2, y2] = r.bbox
+  const st = r.scan_state
+  const color = st === 'counted' ? '#10b981' : st === 'identifying' ? '#38bdf8' : st === 'uncertain' ? '#f59e0b' : '#ffffff'
+  const label = st === 'counted' ? `✓ ${r.sku} counted · ${MV[r.movement] || r.movement}` : st === 'identifying' ? `Identifying ${r.sku} ${Math.round(r.confidence * 100)}%…`
+    : st === 'uncertain' ? `Not sure (${r.sku} ${Math.round(r.confidence * 100)}%). Hold steady or train more photos` : r.note || 'Hold a product inside the box'
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      <div className="absolute rounded-lg border-[3px] border-dashed" style={{ left: `${x1 * 100}%`, top: `${y1 * 100}%`, width: `${(x2 - x1) * 100}%`, height: `${(y2 - y1) * 100}%`, borderColor: color, borderStyle: st === 'waiting' ? 'dashed' : 'solid' }} />
+      <div className="absolute inset-x-0 bottom-2 flex justify-center"><span className="max-w-[90%] truncate rounded-md px-2 py-1 text-xs font-semibold text-white shadow" style={{ background: st === 'waiting' ? 'rgba(15,23,42,.75)' : color }}>{label}</span></div>
+    </div>)
+}
+
 function Overlay({ results }: { results?: any[] }) {
   if (!results?.length) return null
+  if (results[0].scan_state) return <ScanOverlay r={results[0]} />
   return (
     <div className="pointer-events-none absolute inset-0">
       {results.map(r => {
@@ -41,6 +66,20 @@ export function CameraTile({ cam, onChanged, large }: { cam: any; onChanged: () 
   const [busy, setBusy] = useState(false)
   const sending = useRef(false)
   const gateway = cam.connection_type === 'gateway'
+  const scan = cam.capture_mode === 'scan_station'
+  const [movement, setMovementState] = useState<string>(cam.rules?.default_movement || 'in')
+  const lastCounted = useRef<string | null>(null)
+  useEffect(() => {
+    const r = live?.results?.[0]
+    if (scan && r?.scan_state === 'counted' && r.track_id && r.track_id !== lastCounted.current) {
+      if (lastCounted.current !== null) beep()
+      lastCounted.current = r.track_id
+    }
+    if (scan && r && r.scan_state !== 'counted' && lastCounted.current === null) lastCounted.current = ''
+  }, [live, scan])
+  const setMovement = async (mv: string) => {
+    try { await api.put(`/capture/cameras/${cam.id}/movement`, { movement: mv }); setMovementState(mv); toast.ok(`${cam.name}: scans now count as ${MV[mv]}`) } catch (e) { toast.err(e) }
+  }
 
   // local preview for browser cameras
   useEffect(() => {
@@ -72,7 +111,7 @@ export function CameraTile({ cam, onChanged, large }: { cam: any; onChanged: () 
     try { const r = await api.get(`/capture/cameras/${cam.id}/live`); setLive(r.live); setRecent(r.recent); setMonitoring(r.camera.monitoring) } catch { /* transient */ }
     if (!isPush) setTick(Date.now())
   }, [cam.id, isPush])
-  useEffect(() => { poll(); const t = setInterval(poll, monitoring ? 1500 : 5000); return () => clearInterval(t) }, [poll, monitoring])
+  useEffect(() => { poll(); const t = setInterval(poll, monitoring ? (cam.capture_mode === 'scan_station' ? 700 : 1500) : 5000); return () => clearInterval(t) }, [poll, monitoring, cam.capture_mode])
 
   const toggle = async () => {
     setBusy(true)
@@ -91,7 +130,7 @@ export function CameraTile({ cam, onChanged, large }: { cam: any; onChanged: () 
     <div className="card flex flex-col overflow-hidden">
       <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
         <span className={clsx('h-2.5 w-2.5 rounded-full', monitoring ? 'animate-pulse bg-emerald-500' : cam.status === 'error' ? 'bg-red-500' : cam.status === 'online' ? 'bg-sky-500' : 'bg-slate-300')} />
-        <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{cam.name}</div><div className="truncate text-[11px] text-slate-500">{cam.code} · {cam.device_type.toUpperCase()} · {cam.location || 'No location'}</div></div>
+        <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{cam.name}</div><div className="truncate text-[11px] text-slate-500">{cam.code} · {cam.device_type.toUpperCase()}{scan ? ' · SCAN STATION' : ''} · {cam.location || 'No location'}</div></div>
         <Badge>{monitoring ? 'monitoring' : cam.status}</Badge>
       </div>
       <div className={clsx('relative bg-black', large ? 'aspect-video' : 'aspect-video')}>
@@ -106,6 +145,14 @@ export function CameraTile({ cam, onChanged, large }: { cam: any; onChanged: () 
         <select className="input rounded-none border-x-0 text-xs" value={inputId} onChange={e => setInputId(e.target.value)} aria-label="Camera on this device">
           <option value="">Default camera</option>{inputs.map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Camera ${i + 1}`}</option>)}
         </select>)}
+      {scan && (
+        <div className="flex items-center gap-2 border-t border-slate-100 px-3 py-2 text-xs">
+          <span className="text-slate-500">Each scan counts as</span>
+          <div className="flex overflow-hidden rounded-lg border border-slate-300">{['in', 'out', 'review'].map(mv => (
+            <button key={mv} disabled={!can('capture.manage')} onClick={() => setMovement(mv)}
+              className={clsx('px-2.5 py-1 font-semibold', movement === mv ? (mv === 'in' ? 'bg-emerald-600 text-white' : mv === 'out' ? 'bg-rose-600 text-white' : 'bg-amber-500 text-white') : 'bg-white text-slate-600 hover:bg-slate-50')}>{MV[mv]}</button>))}
+          </div>
+        </div>)}
       <div className="min-h-[64px] border-t border-slate-100 px-3 py-2 text-xs">
         {last ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
@@ -137,7 +184,8 @@ export default function Capture() {
         actions={<>
           <div className="flex rounded-lg border border-slate-300 bg-white">{[[1, Rows3], [2, LayoutGrid], [3, Grid3x3]].map(([n, I]: any) => <button key={n} className={clsx('px-2.5 py-1.5', cols === n && 'bg-slate-100')} onClick={() => setCols(n)} aria-label={`${n} per row`}><I className="h-4 w-4" /></button>)}</div>
           <Link to="/devices/cameras/new" className="btn-primary"><Plus className="h-4 w-4" />Add camera</Link></>} />
-      {cams.data.length === 0 ? <Empty icon={<Video className="h-7 w-7" />} title="No cameras registered" text="Add a CCTV/IP camera, NVR/DVR channel, USB camera, laptop webcam or phone camera to start monitoring." action={<Link to="/devices/cameras/new" className="btn-primary">Add camera</Link>} /> : (
+      {cams.data.length === 0 ? <Empty icon={<Video className="h-7 w-7" />} title="No cameras registered" text="Quickest start: use this laptop's camera as a scan station. Hold a trained product up to it and stock is updated. You can also add CCTV/IP cameras, NVR/DVR channels, USB or phone cameras."
+        action={<div className="flex flex-wrap justify-center gap-2"><QuickLaptopCamera onDone={cams.reload} /><Link to="/devices/cameras/new" className="btn-secondary">Add other camera</Link></div>} /> : (
         <div className="grid gap-5 2xl:grid-cols-4">
           <div className={clsx('grid gap-4 2xl:col-span-3', grid)}>{cams.data.map((c: any) => <CameraTile key={c.id} cam={c} onChanged={cams.reload} />)}</div>
           <div className="card h-fit">
@@ -172,7 +220,7 @@ export function MobileCamera() {
     try {
       const ua = navigator.userAgent
       const type = /iPhone|iPad/i.test(ua) ? 'iphone' : /Android/i.test(ua) ? 'android' : 'webcam'
-      const c = await api.post('/cameras', { name: `${type === 'iphone' ? 'iPhone' : type === 'android' ? 'Android' : 'Browser'} camera`, device_type: type, connection_type: 'mobile', location: 'Mobile' })
+      const c = await api.post('/cameras', { name: `${type === 'iphone' ? 'iPhone' : type === 'android' ? 'Android' : 'Browser'} camera`, device_type: type, connection_type: 'mobile', location: 'Mobile', capture_mode: 'scan_station' })
       await cams.reload(); setSel(c.id); toast.ok('This phone is registered as a camera for your company')
     } catch (e) { toast.err(e) } finally { setCreating(false) }
   }
@@ -188,4 +236,19 @@ export function MobileCamera() {
       <p className="mt-3 text-xs text-slate-500">Browsers only allow camera use while this page is open and the screen is on. For 24/7 monitoring use a fixed CCTV/IP camera or the Device Gateway. To add product images from this phone use Product Gallery → Train Object.</p>
     </div>
   )
+}
+
+export function QuickLaptopCamera({ onDone }: { onDone: () => void }) {
+  const toast = useToast()
+  const { can } = useAuth()
+  const [busy, setBusy] = useState(false)
+  if (!can('devices.manage')) return null
+  const go = async () => {
+    setBusy(true)
+    try {
+      await api.post('/cameras', { name: 'Laptop camera', device_type: 'webcam', connection_type: 'browser', location: 'Counter', capture_mode: 'scan_station', process_fps: 3 })
+      toast.ok('Laptop camera added. Press Start and allow camera access.'); onDone()
+    } catch (e) { toast.err(e) } finally { setBusy(false) }
+  }
+  return <button className="btn-primary" disabled={busy} onClick={go}><Video className="h-4 w-4" />{busy ? 'Adding…' : "Use this laptop's camera"}</button>
 }

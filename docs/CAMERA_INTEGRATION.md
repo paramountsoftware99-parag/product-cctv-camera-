@@ -30,7 +30,17 @@ Use the **sub-stream** (lower resolution) for AI; it is faster and accuracy is u
 Camera usernames/passwords are encrypted (Fernet, `ENCRYPTION_KEY`) in `camera_credentials`.
 APIs return only `has_password: true`; connection URLs in logs are redacted.
 
-## Counting logic (duplicate prevention)
+## Two ways a camera can count
+
+| Mode | Use for | How it counts |
+|---|---|---|
+| **Scan station** | Laptop webcam, USB or phone camera at a counter | A product held inside the on-screen box is counted once after it is confidently identified for `min_frames` frames / `min_detection_seconds`. It must leave the box for `scan_release_frames` frames before it can count again; `scan_cooldown_seconds` blocks very fast repeats. Movement comes from the tile's Stock In / Stock Out / Review switch. Low-confidence matches are shown as "Not sure" and never counted. |
+| **Monitoring** | CCTV over a doorway, shelf, conveyor | Tracking, zones and lines below. |
+
+New laptop/USB/phone cameras default to scan station; CCTV/IP/NVR/DVR default to monitoring. Change it in the
+camera form (*How this camera counts stock*).
+
+## Counting logic for monitoring (duplicate prevention)
 
 - **Tracking IDs:** detections are linked frame-to-frame (box overlap, then centre distance).
 - **Identity voting:** a track's SKU is the majority over its frames, not a single frame.

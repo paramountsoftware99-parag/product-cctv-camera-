@@ -25,7 +25,8 @@ router = APIRouter(prefix="/ai", tags=["ai-training"])
 RULE_TYPES = {"confidence_threshold": float, "review_threshold": float, "min_detection_seconds": float, "min_frames": int,
               "cooldown_seconds": float, "count_mode": str, "default_movement": str, "quantity_per_detection": float,
               "allow_negative_stock": bool, "low_stock_alerts": bool, "unknown_min_frames": int, "track_max_age_seconds": float,
-              "track_iou_threshold": float, "qr_in_frames": bool}
+              "track_iou_threshold": float, "qr_in_frames": bool,
+              "capture_mode": str, "scan_release_frames": int, "scan_cooldown_seconds": float}
 
 
 def validate_rules(rules: dict, partial: bool = False) -> dict:
@@ -43,6 +44,8 @@ def validate_rules(rules: dict, partial: bool = False) -> dict:
             raise HTTPException(400, f"{k} must be between 0 and 1")
         if k == "count_mode" and v not in ("zone_entry", "line_crossing"):
             raise HTTPException(400, "count_mode must be zone_entry or line_crossing")
+        if k == "capture_mode" and v not in ("monitoring", "scan_station"):
+            raise HTTPException(400, "capture_mode must be monitoring or scan_station")
         if k == "default_movement" and v not in ("in", "out", "review"):
             raise HTTPException(400, "default_movement must be in, out or review")
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v < 0:

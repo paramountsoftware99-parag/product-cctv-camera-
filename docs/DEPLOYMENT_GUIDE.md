@@ -34,7 +34,10 @@ In development, password-reset emails are printed in the API log (console notifi
    - `CORS_ORIGINS` / `FRONTEND_URL` = your https address
    - first Super Admin email/password (remove the password after first login)
 5. `docker compose up -d --build`. Migrations run automatically on start.
-   Build without YOLO for a smaller image: `docker compose build --build-arg WITH_YOLO=0`.
+   The YOLO provider is off by default (smaller, faster build). To add it, put `WITH_YOLO=1` in `./.env`
+   and run `docker compose up -d --build` again.
+
+On a single laptop the START-STOCKSENSE scripts do steps 3–5 for you (see README).
 6. HTTPS: put Caddy (simplest) in front of port 8080:
    ```
    stock.example.com {

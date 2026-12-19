@@ -78,7 +78,7 @@ export function DeviceList() {
   )
 }
 
-const EMPTY = { name: '', device_type: 'cctv', connection_type: 'rtsp', location: '', ip_address: '', port: '', rtsp_path: '', onvif_port: '', onvif_profile: '', channel: '', username: '', password: '', resolution: '', frame_rate: '', process_fps: 2, status: 'offline', browser_device_id: '' }
+const EMPTY = { name: '', device_type: 'cctv', connection_type: 'rtsp', location: '', ip_address: '', port: '', rtsp_path: '', onvif_port: '', onvif_profile: '', channel: '', username: '', password: '', resolution: '', frame_rate: '', process_fps: 2, status: 'offline', browser_device_id: '', capture_mode: 'monitoring' }
 
 export function CameraForm() {
   const { id } = useParams()
@@ -131,7 +131,7 @@ export function CameraForm() {
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Camera ID"><input className="input" disabled value={cam?.code || 'Generated automatically'} /></Field>
               <Field label="Camera name *"><input className="input" value={f.name} onChange={e => set('name', e.target.value)} placeholder="Warehouse gate" /></Field>
-              <Field label="Camera type"><select className="input" value={f.device_type} onChange={e => set('device_type', e.target.value)}>{CAM_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+              <Field label="Camera type"><select className="input" value={f.device_type} onChange={e => setF({ ...f, device_type: e.target.value, ...(isNew ? { capture_mode: ['webcam', 'usb', 'android', 'iphone'].includes(e.target.value) ? 'scan_station' : 'monitoring' } : {}) })}>{CAM_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
               <Field label="Camera location"><input className="input" value={f.location} onChange={e => set('location', e.target.value)} placeholder="Godown 2, loading bay" /></Field>
               <div className="sm:col-span-2"><Field label="Connection type" hint={CONN.find(c => c[0] === f.connection_type)?.[2]}><select className="input" value={f.connection_type} onChange={e => set('connection_type', e.target.value)}>{CONN.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field></div>
             </div>
@@ -157,6 +157,11 @@ export function CameraForm() {
               <Field label="AI frames / sec" hint="0.2–15"><input className="input" type="number" step="0.5" min={0.2} max={15} value={f.process_fps} onChange={e => set('process_fps', e.target.value)} /></Field>
               <Field label="Camera status"><select className="input" value={f.status === 'disabled' ? 'disabled' : 'enabled'} onChange={e => set('status', e.target.value === 'disabled' ? 'disabled' : 'offline')}><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></Field>
             </div>
+            <Field label="How this camera counts stock" hint={f.capture_mode === 'scan_station' ? 'Best for a laptop, USB or phone camera at a counter: hold a product inside the box on screen; it is counted once each time it is shown. Choose Stock In or Stock Out on the camera tile.' : 'Best for CCTV over a doorway, shelf or conveyor: products are counted when they enter a counting zone or cross entry/exit lines (draw them under Detection Areas).'}>
+              <select className="input" value={f.capture_mode || 'monitoring'} onChange={e => set('capture_mode', e.target.value)}>
+                <option value="scan_station">Scan station: hold product up to the camera</option>
+                <option value="monitoring">Monitoring: products moving through zones / lines</option>
+              </select></Field>
             {manage && <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4">
               <button className="btn-secondary" onClick={runTest} disabled={testing || !pull}>{testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}Test connection</button>
               <button className="btn-secondary" onClick={runTest} disabled={testing || !pull}><Camera className="h-4 w-4" />Live preview</button>

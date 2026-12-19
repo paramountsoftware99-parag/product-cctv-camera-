@@ -26,6 +26,8 @@ could not be tested without your accounts or devices. **Pending** = not built ye
 | Camera password encrypted, never returned by the API | Automated test |
 | Audit log of critical actions | Automated test |
 | Detection area editor (rectangle, polygon, lines, lock, enable) | Browser test |
+| Laptop / USB camera scan station: count once per presentation, Stock In/Out/Review switch, beep | 6 unit tests, API test, browser test with a simulated webcam video (A shown twice, B once → +2/+1 exactly), same test on the Docker build |
+| One-click start on Windows / Mac with Docker Desktop (secure keys generated automatically) | Scripts run here against the Docker build |
 | Worker recovery: stream reconnects, orphaned jobs re-queued, heartbeat | Code + manual check |
 | Several workers with cameras split between them (sharding), worker status banner | Unit test + 2-worker run |
 | Training dataset export for Google Product Search and AWS Custom Labels | Automated test |
@@ -43,7 +45,8 @@ could not be tested without your accounts or devices. **Pending** = not built ye
 | AWS Rekognition adapter | AWS account, IAM keys, Custom Labels model |
 | SMTP email (password reset) | Mail server credentials |
 | S3 storage | Bucket and AWS credentials |
-| Docker production deployment | A server and domain (images build here) |
+| Production server with HTTPS | A server and domain (Docker images build and run here) |
+| Start scripts on a real Windows PC / Mac | Tested on Linux with the same commands |
 
 ## Pending (not built yet)
 | Area | Notes |

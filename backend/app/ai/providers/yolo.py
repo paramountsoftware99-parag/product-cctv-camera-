@@ -21,7 +21,11 @@ _MODELS: dict[str, object] = {}
 
 def _load(name: str):
     if name not in _MODELS:
-        from ultralytics import YOLO
+        try:
+            from ultralytics import YOLO
+        except ImportError as e:
+            raise RuntimeError("YOLO needs the 'ultralytics' package. Docker: set WITH_YOLO=1 in .env and run "
+                               "'docker compose up -d --build'. Manual install: pip install ultralytics") from e
         from app.core.config import get_settings
         os.makedirs(get_settings().model_cache_dir, exist_ok=True)
         path = os.path.join(get_settings().model_cache_dir, name)

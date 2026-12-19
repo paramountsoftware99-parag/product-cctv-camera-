@@ -416,6 +416,35 @@ def test_dashboard_uses_real_data(company_a):
     assert len(d["stock_flow"]) == 14
 
 
+def test_laptop_scan_station_counts_each_presentation_once(company_a, catalog):
+    _, api = company_a
+    cam = api.post("/cameras", json={"name": "Counter laptop", "device_type": "webcam", "connection_type": "browser",
+                                     "location": "Counter", "capture_mode": "scan_station", "process_fps": 5}).json()
+    assert cam["capture_mode"] == "scan_station"
+    r = api.put(f"/cameras/{cam['id']}/rules", json={"min_detection_seconds": 0, "min_frames": 2, "scan_cooldown_seconds": 0})
+    assert r.json()["capture_mode"] == "scan_station"  # editing rules keeps the mode
+    api.post(f"/capture/cameras/{cam['id']}/start")
+
+    def qty(sku):
+        return api.get("/stock/balances", params={"q": sku}).json()["items"][0]["quantity"]
+
+    def held(seed, n):  # product held up to the laptop camera, wobbling slightly
+        d = product_design(seed)
+        return [view(d, 500 + i, angle=3 - i, scale=0.9, bg_size=(640, 480), at=(110 + 3 * i, 70), bg_seed=5, gain=1.0)[0]
+                for i in range(n)]
+    desk = background(5, (640, 480))
+    a0, b0 = qty("TILE-001"), qty("TILE-002")
+    _stream(api, cam["id"], [desk] * 3 + held(11, 5) + [desk] * 4 + held(11, 5) + [desk] * 4 + held(22, 5) + [desk] * 4)
+    assert (qty("TILE-001") - a0, qty("TILE-002") - b0) == (2, 1)
+    live = api.get(f"/capture/cameras/{cam['id']}/live").json()["live"]
+    assert live["results"][0]["scan_state"] == "waiting"
+    # operator flips the tile switch to Stock Out
+    assert api.put(f"/capture/cameras/{cam['id']}/movement", json={"movement": "out"}).status_code == 200
+    _stream(api, cam["id"], held(11, 5) + [desk] * 4)
+    assert qty("TILE-001") - a0 == 1
+    api.post(f"/capture/cameras/{cam['id']}/stop")
+
+
 def test_low_stock_alert_emails_company_admins_once(company_a):
     from app.adapters.notifications.base import ConsoleNotifier
     _, api = company_a

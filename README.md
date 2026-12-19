@@ -13,6 +13,19 @@ auditable stock ledger automatically. One installation can serve many companies,
 | AI providers | OpenCV local, YOLO (Ultralytics), Google Vision, AWS Rekognition adapters | `backend/app/ai` |
 | Device Gateway (on-site agent) | Python + OpenCV | `gateway/` |
 
+## Run it on your own laptop (no programming)
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and open it once.
+2. Download this project (GitHub → Code → Download ZIP) and unzip it.
+3. Double-click **START-STOCKSENSE.bat** (Windows) or **START-STOCKSENSE.command** (Mac).
+   The first start takes 5–15 minutes. Your browser then opens http://localhost:8080, and your
+   sign-in details are in **FIRST-LOGIN.txt** in the same folder.
+4. Create a company, sign in as its admin, add product photos (*Train Object*), press *Train*, then
+   *Start Capture → Use this laptop's camera → Start* and hold a product inside the box on screen.
+
+Stop it with STOP-STOCKSENSE. Your data is kept between runs. On a Mac, if double-clicking is blocked,
+right-click the file → Open, or run `bash START-STOCKSENSE.command` in Terminal.
+
 ## Quick start (development)
 
 Prerequisites: Python 3.12+, Node 20+, PostgreSQL 16.
@@ -49,7 +62,7 @@ then sign in as that company's admin.
 ```bash
 cd backend && . .venv/bin/activate
 createdb -U stock stockai_test   # once
-python -m pytest -q              # 34 tests: unit (counting engine, sharding) + end-to-end acceptance
+python -m pytest -q              # 41 tests: unit (counting engine, scan station, sharding) + end-to-end acceptance
 ```
 
 ## Documentation
