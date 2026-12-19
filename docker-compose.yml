@@ -1,0 +1,34 @@
+# Single-server deployment: PostgreSQL + API + background worker + web (nginx).
+# Put an HTTPS reverse proxy (Caddy / Nginx / cloud load balancer) in front of "web" in production:
+# browsers only allow camera access on HTTPS.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: stockai
+      POSTGRES_USER: stock
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U stock -d stockai"], interval: 5s, retries: 20 }
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    depends_on: { db: { condition: service_healthy } }
+    volumes: [data:/data]
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    command: ["python", "-m", "app.worker.main"]
+    depends_on: [api]
+    volumes: [data:/data]
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["8080:80"]
+volumes:
+  pgdata: {}
+  data: {}
