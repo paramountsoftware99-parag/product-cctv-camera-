@@ -20,7 +20,7 @@ class AWSRekognitionProvider(AIProvider):
     def capabilities(cls):
         return Capabilities(detect_objects=True, identify_product=True, custom_training="cloud_managed",
                             runs_offline=False, needs_credentials=True,
-                            notes="Identification needs a trained Custom Labels model (labels = SKUs). Dataset export is pending.")
+                            notes="Identification needs a trained Custom Labels model (labels = SKUs). Export the dataset from Models & Jobs.")
 
     @classmethod
     def config_schema(cls):

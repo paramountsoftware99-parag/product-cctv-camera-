@@ -49,7 +49,7 @@ then sign in as that company's admin.
 ```bash
 cd backend && . .venv/bin/activate
 createdb -U stock stockai_test   # once
-python -m pytest -q              # 31 tests: unit (counting engine) + end-to-end acceptance
+python -m pytest -q              # 34 tests: unit (counting engine, sharding) + end-to-end acceptance
 ```
 
 ## Documentation

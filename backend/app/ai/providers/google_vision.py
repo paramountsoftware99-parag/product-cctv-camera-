@@ -29,7 +29,7 @@ class GoogleVisionProvider(AIProvider):
     def capabilities(cls):
         return Capabilities(detect_objects=True, identify_product=True, custom_training="cloud_managed",
                             runs_offline=False, needs_credentials=True,
-                            notes="Identification needs a Vision Product Search product set. Image sync to GCS is pending.")
+                            notes="Identification needs a Vision Product Search product set. Export the dataset from Models & Jobs.")
 
     @classmethod
     def config_schema(cls):

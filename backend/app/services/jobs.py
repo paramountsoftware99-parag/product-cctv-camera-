@@ -17,11 +17,13 @@ def enqueue(db: Session, kind: str, payload: dict, tenant_id=None, max_attempts:
     return job
 
 
-def claim(db: Session, worker_id: str, kinds: list[str] | None = None) -> Job | None:
+def claim(db: Session, worker_id: str, kinds: list[str] | None = None, extra=None) -> Job | None:
     q = (select(Job).where(Job.status == "queued", Job.run_after <= datetime.now(timezone.utc))
          .order_by(Job.created_at).limit(1).with_for_update(skip_locked=True))
     if kinds:
         q = q.where(Job.kind.in_(kinds))
+    if extra is not None:
+        q = q.where(extra)
     job = db.scalar(q)
     if job:
         job.status, job.locked_by = "running", worker_id

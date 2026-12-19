@@ -163,7 +163,7 @@ function WorkerStatus() {
   const ok = d.status === 'running'
   return (
     <div className={`mb-4 flex flex-wrap items-center gap-3 rounded-lg p-3 text-sm ${ok ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-800'}`}>
-      <span className="font-semibold">Background worker: {ok ? 'running' : d.status === 'never_started' ? 'never started' : 'stopped'}</span>
+      <span className="font-semibold">Background worker{d.workers?.length > 1 ? `s (${d.workers.length})` : ''}: {ok ? 'running' : d.status === 'never_started' ? 'never started' : d.status === 'degraded' ? `${d.workers.filter((x: any) => x.status === 'running').length} of ${d.workers.length} running` : 'stopped'}</span>
       {d.age_seconds != null && <span>last heartbeat {d.age_seconds}s ago</span>}
       <span>{d.streams} camera stream(s) open</span>
       {!ok && <span>Training, live AI and CCTV streams need the worker. See TROUBLESHOOTING.md.</span>}

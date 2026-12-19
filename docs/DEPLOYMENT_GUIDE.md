@@ -60,8 +60,23 @@ and copy the output off the server. `scripts/restore.sh <folder>` restores. See 
 `git pull && docker compose up -d --build`. Migrations are additive and run on start.
 
 ## Scaling later
-- Run **one** `worker` container. Tracking state for each camera lives in that worker, so a second
-  worker would double-read streams. Splitting cameras across several workers (camera sharding) is
-  pending; until then, give the worker server more CPU (each camera uses roughly 0.3–0.5 vCPU at 2–5 fps).
+- More cameras: run several workers and split cameras between them. Each worker gets
+  `WORKER_SHARD_COUNT=<total>` and its own `WORKER_SHARD_INDEX` (0, 1, 2…). Every camera belongs to exactly
+  one shard, so nothing is counted twice. Optionally set `WORKER_ROLES=frames,streams` on extra workers to
+  keep training on the first one. Example for two workers in `docker-compose.yml`:
+  ```yaml
+  worker:
+    environment: { WORKER_SHARD_COUNT: "2", WORKER_SHARD_INDEX: "0" }
+  worker2:
+    build: ./backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    command: ["python", "-m", "app.worker.main"]
+    environment: { WORKER_SHARD_COUNT: "2", WORKER_SHARD_INDEX: "1", WORKER_ROLES: "frames,streams" }
+    depends_on: [api]
+    volumes: [data:/data]
+  ```
+  All workers must use the same `WORKER_SHARD_COUNT`; the Technology page shows each worker's heartbeat.
+  Each camera uses roughly 0.3–0.5 vCPU at 2–5 AI frames per second.
 - Move PostgreSQL to a managed service (RDS, Cloud SQL, Azure): change `DATABASE_URL` only.
 - Use S3 storage so API/worker containers can run on several machines.

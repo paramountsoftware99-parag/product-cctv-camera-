@@ -21,6 +21,7 @@ DEFAULT_RULES = {
     "default_movement": "in",          # for zone_entry: in | out | review
     "quantity_per_detection": 1,
     "allow_negative_stock": False,
+    "low_stock_alerts": True,          # email company admins when stock falls to the product's reorder level
     "unknown_min_frames": 3,           # unknown objects saved only if tracked this many frames
     "track_max_age_seconds": 2.0,
     "track_iou_threshold": 0.25,
@@ -78,4 +79,18 @@ def post_transaction(db: Session, *, tenant_id, product: Product, txn_type: str,
     bal.quantity = new
     bal.version += 1
     db.flush()
+    _maybe_low_stock_alert(db, tenant_id, product, prev, new)
     return txn
+
+
+def _maybe_low_stock_alert(db: Session, tenant_id, product: Product, prev: Decimal, new: Decimal) -> None:
+    """Queue one alert when stock crosses down to/below the reorder level (not on every later movement)."""
+    level = Decimal(product.reorder_level or 0)
+    if level <= 0 or not (prev > level >= new):
+        return
+    if not tenant_rules(db, tenant_id).get("low_stock_alerts", True):
+        return
+    from app.services.jobs import enqueue
+    enqueue(db, "notify", {"type": "low_stock", "product_id": str(product.id), "sku": product.sku, "name": product.name,
+                           "stock": float(new), "reorder_level": float(level), "unit": product.unit},
+            tenant_id=tenant_id)

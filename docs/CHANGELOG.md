@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-19
+- Several background workers can share the cameras (`WORKER_SHARD_COUNT`, `WORKER_SHARD_INDEX`, `WORKER_ROLES`);
+  Super Admin → Technology shows each worker's heartbeat.
+- Export training images for Google Vision Product Search and AWS Rekognition Custom Labels, with import files and instructions.
+- Low-stock email alerts when a product falls to its reorder level (Stock Calculation rule `low_stock_alerts`).
+- 34 automated tests.
+
 ## 0.1.0 — 2026-12-19 (first release, phases 1–9 foundation)
 - Multi-tenant platform: Super Admin, companies, subscriptions and limits, Company Admin, roles & permissions.
 - PostgreSQL schema (34 tables) with Alembic migrations, row-level security for tenant isolation,

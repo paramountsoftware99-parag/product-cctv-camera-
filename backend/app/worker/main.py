@@ -33,6 +33,20 @@ from app.services.training import run_training
 log = logging.getLogger("worker")
 WORKER_ID = f"{socket.gethostname()}-{os.getpid()}"
 STOP = threading.Event()
+# Sharding: run N workers with WORKER_SHARD_COUNT=N and WORKER_SHARD_INDEX=0..N-1. Each camera
+# (its pulled stream and its pushed frames) belongs to exactly one shard, so tracking state is never
+# split between workers. Training jobs are taken by any worker that has the "train" role.
+SHARD_COUNT = max(1, int(os.environ.get("WORKER_SHARD_COUNT", "1")))
+SHARD_INDEX = int(os.environ.get("WORKER_SHARD_INDEX", "0"))
+if not 0 <= SHARD_INDEX < SHARD_COUNT:
+    raise SystemExit(f"WORKER_SHARD_INDEX must be between 0 and {SHARD_COUNT - 1}")
+ROLES = {r.strip() for r in os.environ.get("WORKER_ROLES", "train,frames,streams").split(",") if r.strip()}
+HEARTBEAT_KEY = f"worker_heartbeat:{SHARD_INDEX}" if SHARD_COUNT > 1 else "worker_heartbeat"
+
+
+def shard_sql(expr: str):
+    """SQL condition: this camera id (text expression) belongs to this worker's shard."""
+    return text(f"mod(abs(hashtext({expr})), {SHARD_COUNT}) = {SHARD_INDEX}")
 SESSIONS: dict[str, CameraSession] = {}
 SESSION_LOCKS: dict[str, threading.Lock] = {}
 _sl = threading.Lock()
@@ -74,7 +88,8 @@ def job_loop(kinds: list[str], name: str):
     while not STOP.is_set():
         db = super_db()
         try:
-            job = jobq.claim(db, WORKER_ID, kinds)
+            job = jobq.claim(db, WORKER_ID, kinds,
+                             shard_sql("jobs.payload->>'camera_id'") if "frame" in kinds and SHARD_COUNT > 1 else None)
             if not job:
                 db.close()
                 STOP.wait(0.15 if "frame" in kinds else 1.0)
@@ -98,6 +113,9 @@ def job_loop(kinds: list[str], name: str):
 def run_job(db, job: Job):
     if job.kind == "train":
         run_training(db, job.payload["training_job_id"])
+    elif job.kind == "notify":
+        from app.services.notify import run_notification
+        run_notification(db, job.tenant_id, job.payload)
     elif job.kind == "frame":
         st = get_storage()
         key = job.payload["key"]
@@ -188,7 +206,8 @@ def stream_supervisor():
             db = super_db()
             cams = db.execute(select(Camera.id).join(Device, Device.id == Camera.device_id)
                               .where(Camera.monitoring.is_(True), Camera.deleted_at.is_(None),
-                                     Device.connection_type.in_(list(PULL_TYPES)))).scalars().all()
+                                     Device.connection_type.in_(list(PULL_TYPES)),
+                                     shard_sql("cameras.id::text"))).scalars().all() if "streams" in ROLES else []
             wanted = {str(c) for c in cams}
             for cid in wanted - set(k for k, r in readers.items() if r.is_alive()):
                 readers[cid] = StreamReader(cid)
@@ -196,10 +215,11 @@ def stream_supervisor():
             for cid in set(readers) - wanted:
                 readers.pop(cid).stop.set()
             # heartbeat
-            db.execute(insert(SystemSetting).values(id=uuid.uuid4(), tenant_id=None, key="worker_heartbeat",
-                                                    value={"worker": WORKER_ID, "ts": time.time(), "streams": len(wanted)})
+            db.execute(insert(SystemSetting).values(id=uuid.uuid4(), tenant_id=None, key=HEARTBEAT_KEY,
+                                                    value=(hb := {"worker": WORKER_ID, "ts": time.time(), "streams": len(wanted),
+                                                                 "shard": SHARD_INDEX, "shards": SHARD_COUNT, "roles": sorted(ROLES)}))
                        .on_conflict_do_update(index_elements=[text("coalesce(tenant_id, '00000000-0000-0000-0000-000000000000'::uuid)"), text("key")],
-                                              set_={"value": {"worker": WORKER_ID, "ts": time.time(), "streams": len(wanted)}}))
+                                              set_={"value": hb}))
             # recover jobs orphaned by a crashed worker
             db.execute(update(Job).where(Job.status == "running", Job.updated_at < text("now() - interval '10 minutes'"))
                        .values(status="queued"))
@@ -220,12 +240,14 @@ def main():
         set_tenant_context(db, None, True)
         from app.ai.registry import seed_providers
         seed_providers(db)
-    threads = [threading.Thread(target=job_loop, args=(["train"], "training-loop"), daemon=True),
-               threading.Thread(target=job_loop, args=(["frame"], "frame-loop"), daemon=True),
-               threading.Thread(target=stream_supervisor, daemon=True)]
+    threads = [threading.Thread(target=stream_supervisor, daemon=True)]  # always: heartbeat + recovery
+    if "train" in ROLES:
+        threads.append(threading.Thread(target=job_loop, args=(["train", "notify"], "training-loop"), daemon=True))
+    if "frames" in ROLES:
+        threads.append(threading.Thread(target=job_loop, args=(["frame"], "frame-loop"), daemon=True))
     for t in threads:
         t.start()
-    log.info("worker %s running", WORKER_ID)
+    log.info("worker %s running (shard %d/%d, roles %s)", WORKER_ID, SHARD_INDEX + 1, SHARD_COUNT, ",".join(sorted(ROLES)))
     while not STOP.is_set():
         STOP.wait(1)
     log.info("worker stopping")

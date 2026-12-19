@@ -31,9 +31,11 @@ Not every provider trains the same way, and the app does not pretend they do:
 
 - **Local index (OpenCV, YOLO):** pressing *Train* runs a background job that reads every
   reference image, extracts features, measures leave-one-out accuracy, and saves a new model version.
-- **Cloud-managed (Google, AWS):** the model lives in the cloud account. Pushing your product
-  images to Google Product Search / AWS Custom Labels datasets automatically is **pending**; today you
-  create the product set / model in the cloud console with SKUs as labels and paste its ID.
+- **Cloud-managed (Google, AWS):** the model lives in the cloud account. *Models & Jobs → Export training
+  images* downloads a zip with every reference image sorted by SKU, plus the exact import file each service
+  reads (`product_search_import.csv` for Google Product Search, `output.manifest` for AWS Custom Labels)
+  and a README with the upload steps. Uploading it directly from the app (instead of you uploading the
+  folder) is **pending**, because it needs write access to your bucket.
 - **Custom YOLO detector fine-tuning** (training new box detectors) is **pending**: it needs labelled
   bounding boxes and a GPU.
 
@@ -64,12 +66,14 @@ and can be rolled back. Products need one training run on the new provider (its 
 **Google Cloud Vision**
 1. In Google Cloud Console, create a project and enable *Cloud Vision API*.
 2. Create an API key (APIs & Services → Credentials), restrict it to the Vision API.
-3. For identification, create a Product Search product set with one product per SKU (product ID = SKU).
+3. For identification, download the dataset (Models & Jobs → Export training images → Google Cloud Vision),
+   upload it to your Cloud Storage bucket and import `product_search_import.csv` (steps in its README).
 4. Paste API key, project ID, location and product set ID in Technology → Google Cloud Vision.
 
 **AWS Rekognition**
 1. Create an IAM user with `rekognition:DetectLabels` and `rekognition:DetectCustomLabels`.
-2. Train a Rekognition Custom Labels project with one label per SKU and start the model.
+2. Download the dataset (Models & Jobs → Export training images → AWS Rekognition), upload it to S3,
+   create a Custom Labels dataset from `output.manifest`, train and start the model.
 3. Paste region, access key, secret key and the model version ARN in Technology → AWS Rekognition.
 
 Keys are encrypted in the database and never returned to the browser.

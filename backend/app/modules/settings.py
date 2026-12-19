@@ -93,13 +93,26 @@ def _snapshot(db, p: AIProviderConfig, action: str, user_id):
 
 @router.get("/technology/worker-status")
 def worker_status(ctx: Ctx = Depends(require_super())):
-    """Background worker heartbeat (written every ~3 s by app.worker.main)."""
-    row = ctx.db.scalar(select(SystemSetting).where(SystemSetting.tenant_id.is_(None), SystemSetting.key == "worker_heartbeat"))
-    if not row:
-        return {"status": "never_started", "age_seconds": None, "streams": 0}
-    age = max(0.0, datetime.now(timezone.utc).timestamp() - float(row.value.get("ts", 0)))
-    return {"status": "running" if age < 30 else "stopped", "age_seconds": round(age, 1),
-            "streams": row.value.get("streams", 0), "worker": row.value.get("worker")}
+    """Background worker heartbeats (each worker/shard writes one every ~3 s)."""
+    rows = ctx.db.scalars(select(SystemSetting).where(SystemSetting.tenant_id.is_(None),
+                                                      SystemSetting.key.like("worker_heartbeat%"))).all()
+    now = datetime.now(timezone.utc).timestamp()
+    workers = []
+    for r in rows:
+        age = max(0.0, now - float(r.value.get("ts", 0)))
+        workers.append({"key": r.key, "worker": r.value.get("worker"), "shard": r.value.get("shard", 0),
+                        "shards": r.value.get("shards", 1), "roles": r.value.get("roles"),
+                        "streams": r.value.get("streams", 0), "age_seconds": round(age, 1),
+                        "status": "running" if age < 30 else "stopped"})
+    if not workers:
+        return {"status": "never_started", "age_seconds": None, "streams": 0, "workers": []}
+    # only judge the current shard layout (ignore heartbeats left over from an older layout)
+    layout = max(w["shards"] for w in workers if w["status"] == "running") if any(w["status"] == "running" for w in workers) else None
+    current = [w for w in workers if layout is None or w["shards"] == layout]
+    running = [w for w in current if w["status"] == "running"]
+    status = "running" if running and len(running) == len(current) else ("degraded" if running else "stopped")
+    return {"status": status, "age_seconds": min(w["age_seconds"] for w in current),
+            "streams": sum(w["streams"] for w in running), "workers": sorted(current, key=lambda w: w["shard"])}
 
 
 @router.get("/technology/providers")

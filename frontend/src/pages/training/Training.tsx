@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Boxes, BrainCircuit, CheckCircle2, Info, Save, Upload, Trash2, EyeOff, Link2, PackagePlus } from 'lucide-react'
-import { api, fmtDate } from '../../lib/api'
+import { Boxes, BrainCircuit, CheckCircle2, Info, Save, Upload, Trash2, Download, EyeOff, Link2, PackagePlus } from 'lucide-react'
+import { api, download, fmtDate } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { Badge, Confirm, Empty, ErrorBox, Field, Modal, PageHeader, PageLoader, Pager, Tabs, useAsync, useToast } from '../../components/ui'
 import Gallery from '../products/Gallery'
@@ -61,6 +61,7 @@ const RULES: { key: string; label: string; type: 'number' | 'select' | 'bool'; o
   { key: 'unknown_min_frames', label: 'Unknown object min frames', type: 'number', step: 1, hint: 'Unrecognised objects are saved only if seen this many frames.' },
   { key: 'qr_in_frames', label: 'Read product QR codes in video', type: 'bool', hint: 'Identify products by their printed QR label when visible.' },
   { key: 'allow_negative_stock', label: 'Allow negative stock', type: 'bool', hint: 'If off, a stock-out larger than available goes to review.' },
+  { key: 'low_stock_alerts', label: 'Low-stock email alerts', type: 'bool', hint: 'Email company admins when a product falls to its reorder level (set on the product page).' },
 ]
 
 function RuleForm({ values, onChange, partial }: { values: any; onChange: (v: any) => void; partial?: boolean }) {
@@ -211,7 +212,32 @@ export function ModelsJobs() {
             <div className="mt-2 text-xs text-slate-500">Candidates: {result.candidates.map((c: any) => `${c.sku} (${Math.round(c.score * 100)}%)`).join(', ') || 'none'}</div>
           </div>}
         </div>
+        {can('training.manage') && <CloudDatasetExport />}
       </div>
+    </div>
+  )
+}
+
+function CloudDatasetExport() {
+  const toast = useToast()
+  const [f, setF] = useState({ target: 'google_vision', bucket: '', prefix: 'stocksense-dataset', product_set_id: 'stocksense' })
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true)
+    try { await download('/ai/datasets/export', f, `stocksense-${f.target}-dataset.zip`); toast.ok('Dataset downloaded. Follow README.txt inside the zip.') } catch (e) { toast.err(e) } finally { setBusy(false) }
+  }
+  const scheme = f.target === 'google_vision' ? 'gs' : 's3'
+  return (
+    <div className="card h-fit space-y-3 p-4 xl:col-span-3">
+      <h3 className="text-sm font-semibold">Export training images for a cloud AI provider</h3>
+      <p className="text-xs text-slate-500">Google Vision Product Search and AWS Rekognition Custom Labels train inside your own cloud account. This creates a zip with every reference image, sorted by SKU, plus the import file that service expects and step-by-step instructions.</p>
+      <div className="grid gap-3 md:grid-cols-4">
+        <Field label="Provider"><select className="input" value={f.target} onChange={e => setF({ ...f, target: e.target.value })}><option value="google_vision">Google Cloud Vision</option><option value="aws_rekognition">AWS Rekognition</option></select></Field>
+        <Field label={`Bucket you will upload to (${scheme}://)`}><input className="input" placeholder="my-company-images" value={f.bucket} onChange={e => setF({ ...f, bucket: e.target.value })} /></Field>
+        <Field label="Folder in bucket"><input className="input" value={f.prefix} onChange={e => setF({ ...f, prefix: e.target.value })} /></Field>
+        {f.target === 'google_vision' && <Field label="Product set ID"><input className="input" value={f.product_set_id} onChange={e => setF({ ...f, product_set_id: e.target.value })} /></Field>}
+      </div>
+      <button className="btn-primary" disabled={!f.bucket || busy} onClick={go}><Download className="h-4 w-4" />{busy ? 'Preparing…' : 'Download dataset'}</button>
     </div>
   )
 }

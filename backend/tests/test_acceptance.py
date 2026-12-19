@@ -416,6 +416,47 @@ def test_dashboard_uses_real_data(company_a):
     assert len(d["stock_flow"]) == 14
 
 
+def test_low_stock_alert_emails_company_admins_once(company_a):
+    from app.adapters.notifications.base import ConsoleNotifier
+    _, api = company_a
+    p = api.post("/products", json={"sku": "LOW-001", "name": "Grout 5kg", "reorder_level": 5}).json()
+    api.post("/stock/transactions", json={"product_id": p["id"], "txn_type": "in", "quantity": 8})
+    run_worker_jobs(("notify",))
+    before = len(ConsoleNotifier.outbox)
+    api.post("/stock/transactions", json={"product_id": p["id"], "txn_type": "out", "quantity": 4})  # 8 -> 4: crosses level
+    api.post("/stock/transactions", json={"product_id": p["id"], "txn_type": "out", "quantity": 1})  # 4 -> 3: already low
+    assert run_worker_jobs(("notify",)) == 1
+    mails = ConsoleNotifier.outbox[before:]
+    assert len(mails) == 1 and "LOW-001" in mails[0]["subject"] and mails[0]["to"] == "alpha_admin@example.com"
+    # can be switched off
+    api.put("/ai/stock-rules", json={"low_stock_alerts": False})
+    api.post("/stock/transactions", json={"product_id": p["id"], "txn_type": "in", "quantity": 10})
+    api.post("/stock/transactions", json={"product_id": p["id"], "txn_type": "out", "quantity": 10})
+    assert run_worker_jobs(("notify",)) == 0
+    api.put("/ai/stock-rules", json={"low_stock_alerts": True})
+
+
+def test_cloud_dataset_export(company_a, catalog):
+    import io
+    import json
+    import zipfile
+    _, api = company_a
+    r = api.get("/ai/datasets/export", params={"target": "aws_rekognition", "bucket": "my-bucket", "prefix": "shop1"})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = z.namelist()
+    assert "output.manifest" in names and "README.txt" in names
+    assert any(n.startswith("images/TILE-001/") for n in names)
+    lines = [json.loads(x) for x in z.read("output.manifest").decode().splitlines()]
+    assert all(x["source-ref"].startswith("s3://my-bucket/shop1/images/") for x in lines)
+    assert {x["sku-metadata"]["class-name"] for x in lines} >= set(catalog["ids"])
+    r = api.get("/ai/datasets/export", params={"target": "google_vision", "bucket": "gs://my-bucket", "product_set_id": "shop1"})
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    rows = z.read("product_search_import.csv").decode().splitlines()
+    assert rows and all(x.startswith("gs://my-bucket/stocksense-dataset/images/") and ",shop1," in x for x in rows)
+    assert api.get("/ai/datasets/export", params={"target": "aws_rekognition", "bucket": "Bad Bucket!"}).status_code == 422
+
+
 def test_auth_flows(client, company_a):
     from app.adapters.notifications.base import ConsoleNotifier
     r = client.post("/api/v1/auth/login", json={"login": "alpha_admin", "password": "nope"})

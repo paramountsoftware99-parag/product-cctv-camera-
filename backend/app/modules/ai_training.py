@@ -24,7 +24,7 @@ router = APIRouter(prefix="/ai", tags=["ai-training"])
 
 RULE_TYPES = {"confidence_threshold": float, "review_threshold": float, "min_detection_seconds": float, "min_frames": int,
               "cooldown_seconds": float, "count_mode": str, "default_movement": str, "quantity_per_detection": float,
-              "allow_negative_stock": bool, "unknown_min_frames": int, "track_max_age_seconds": float,
+              "allow_negative_stock": bool, "low_stock_alerts": bool, "unknown_min_frames": int, "track_max_age_seconds": float,
               "track_iou_threshold": float, "qr_in_frames": bool}
 
 
@@ -316,3 +316,96 @@ def delete_unknown(uid: uuid.UUID, ctx: Ctx = Depends(require("training.manage")
     audit(ctx.db, ctx, "unknown.deleted", "unknown_object", uid)
     ctx.db.commit()
     return {"message": "Unknown object deleted"}
+
+
+# ------------------------------------------------------------------ cloud training dataset export
+# Cloud providers (Google Vision Product Search, AWS Rekognition Custom Labels) train inside the
+# customer's cloud account. This export packages every reference image with the exact index file
+# each service imports, so the admin uploads one folder instead of preparing data by hand.
+import io as _io
+import json as _json
+import re as _re
+import zipfile as _zipfile
+
+from fastapi.responses import Response as _Response
+
+_SAFE = _re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def _safe(s: str) -> str:
+    return _SAFE.sub("-", s).strip("-")[:120] or "item"
+
+
+def _bucket_uri(scheme: str, bucket: str, prefix: str) -> str:
+    bucket = bucket.strip().removeprefix(f"{scheme}://").strip("/")
+    if not _re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,220}", bucket):
+        raise HTTPException(422, "Enter a valid bucket name (lowercase letters, numbers, dots, dashes).")
+    prefix = "/".join(_safe(p) for p in prefix.strip("/").split("/") if p)
+    return f"{scheme}://{bucket}/{prefix + '/' if prefix else ''}"
+
+
+@router.get("/datasets/export")
+def export_dataset(target: str, bucket: str, prefix: str = "stocksense-dataset", product_set_id: str = "stocksense",
+                   ctx: Ctx = Depends(require("training.manage"))):
+    """target = google_vision | aws_rekognition. Returns a zip: images/<SKU>/<n>.jpg + import file + README."""
+    if target not in ("google_vision", "aws_rekognition"):
+        raise HTTPException(422, "target must be google_vision or aws_rekognition")
+    base = _bucket_uri("gs" if target == "google_vision" else "s3", bucket, prefix)
+    rows = ctx.db.execute(select(Product, ProductImage).join(ProductImage, ProductImage.product_id == Product.id)
+                          .where(Product.deleted_at.is_(None), ProductImage.deleted_at.is_(None))
+                          .order_by(Product.sku, ProductImage.created_at)).all()
+    if not rows:
+        raise HTTPException(409, "There are no product images to export yet. Add reference images first.")
+    st = get_storage()
+    buf = _io.BytesIO()
+    lines, skus, counters = [], {}, {}
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    pset = _safe(product_set_id)
+    with _zipfile.ZipFile(buf, "w", _zipfile.ZIP_DEFLATED) as z:
+        for p, img in rows:
+            folder = _safe(p.sku)
+            n = counters[folder] = counters.get(folder, 0) + 1
+            rel = f"images/{folder}/{n:04d}.jpg"
+            try:
+                z.writestr(rel, st.get(img.storage_key))
+            except Exception:  # noqa: BLE001  missing file: skip, list in README
+                skus.setdefault("_missing", []).append(rel)
+                continue
+            skus.setdefault(folder, p.name)
+            uri = base + rel
+            if target == "google_vision":
+                # image-uri,image-id,product-set-id,product-id,product-category,product-display-name,labels,bounding-poly
+                name = p.name.replace('"', "'")
+                lines.append(f'{uri},,{pset},{folder},general-v1,"{name}",,')
+            else:
+                lines.append(_json.dumps({"source-ref": uri, "sku": 0, "sku-metadata": {
+                    "confidence": 1, "class-name": folder, "human-annotated": "yes",
+                    "creation-date": now, "type": "groundtruth/image-classification"}}))
+        missing = skus.pop("_missing", [])
+        if target == "google_vision":
+            z.writestr("product_search_import.csv", "\n".join(lines) + "\n")
+            steps = f"""1. Upload this whole folder to {base}
+   (gsutil -m cp -r images {base} or the Cloud Storage console upload).
+2. Upload product_search_import.csv to the same bucket.
+3. Cloud Console > Vision API > Product Search, or run:
+   gcloud ml vision product-search product-sets import --location=<location> \\
+       gs://.../product_search_import.csv
+4. In StockSense: Super Admin > Technology > Google Cloud Vision, set Product set ID = {pset}.
+Product IDs are the SKUs (unsafe characters replaced with '-')."""
+        else:
+            z.writestr("output.manifest", "\n".join(lines) + "\n")
+            steps = f"""1. Upload this whole folder to {base}
+   (aws s3 cp --recursive . {base} or the S3 console).
+2. Rekognition console > Custom Labels > Create project > Create dataset >
+   "Import images labeled by SageMaker Ground Truth" and give {base}output.manifest
+   (or choose "Import images from S3 bucket" with folder names as labels).
+3. Train the model, start it, then paste the model version ARN in
+   StockSense: Super Admin > Technology > AWS Rekognition.
+Labels are the SKUs (unsafe characters replaced with '-')."""
+        z.writestr("README.txt", f"StockSense AI training dataset for {target}\nCreated {now}\n"
+                   f"{len(lines)} images, {len(skus)} products\n\n{steps}\n"
+                   + (f"\nSkipped (file missing in storage): {', '.join(missing)}\n" if missing else ""))
+    audit(ctx.db, ctx, "ai.dataset_export", "ai_dataset", None, target=target, images=len(lines), products=len(skus))
+    ctx.db.commit()
+    return _Response(buf.getvalue(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="stocksense-{target}-dataset.zip"'})

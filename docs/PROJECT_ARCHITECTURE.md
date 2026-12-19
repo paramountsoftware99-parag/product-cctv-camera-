@@ -63,7 +63,9 @@ touches products, images, stock or users. Local-index providers need one trainin
 ## Scaling
 * Run several API containers behind a load balancer (stateless; JWT cookie).
 * Training worker can scale horizontally (`FOR UPDATE SKIP LOCKED`).
-* Frame/stream processing keeps per-camera tracking state in memory: run one stream worker per camera
-  shard (planned `--shard` option; see IMPLEMENTATION_STATUS). One CPU worker handles roughly 4–8
+* Frame/stream processing keeps per-camera tracking state in memory, so cameras are sharded:
+  `WORKER_SHARD_COUNT` / `WORKER_SHARD_INDEX` assign each camera (`hashtext(camera_id) mod N`) to exactly one
+  worker, for both pulled streams and pushed frame jobs. `WORKER_ROLES` (train, frames, streams) splits duties.
+  One CPU worker handles roughly 4–8
   cameras at 2 AI frames/sec with OpenCV, fewer with YOLO on CPU; use a GPU for many cameras.
 * Storage can move to S3 (`STORAGE_PROVIDER=s3`).

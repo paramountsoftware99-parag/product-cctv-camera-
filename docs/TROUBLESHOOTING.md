@@ -14,6 +14,8 @@
 | Nothing counted | No counting zone/line, monitoring off, worker not running | Draw areas; press Start; check the *Background worker* banner on Super Admin → Technology. |
 | "Plan limit reached" | Company's subscription limit for products/cameras/users | Super Admin → Companies → edit limits. |
 | Locked out after wrong passwords | 5 failed attempts lock the account for 15 minutes | Wait, or ask an admin to reset the password. |
+| No low-stock email | Product has no reorder level, stock didn't cross it, alerts off, or SMTP not set | Set *Reorder level* on the product; check *Low-stock email alerts* in Stock Calculation rules; configure SMTP. One email is sent each time stock falls to the level. |
+| Technology page says a worker is stopped / "degraded" | A worker process crashed or shard settings differ | `docker compose ps`; restart it. All workers need the same `WORKER_SHARD_COUNT` and distinct `WORKER_SHARD_INDEX`. |
 | Reset email never arrives | SMTP not configured | Set `NOTIFICATION_PROVIDER=smtp` and SMTP values (DEPLOYMENT_GUIDE.md). |
 | Saved camera passwords stop working after moving servers | Different `ENCRYPTION_KEY` | Restore the original `ENCRYPTION_KEY` value. |
 | API won't start: database error | DB not running or wrong `DATABASE_URL` | `docker compose ps`, check `DB_PASSWORD` matches in both `.env` files. |

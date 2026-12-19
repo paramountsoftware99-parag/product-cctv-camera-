@@ -27,6 +27,9 @@ could not be tested without your accounts or devices. **Pending** = not built ye
 | Audit log of critical actions | Automated test |
 | Detection area editor (rectangle, polygon, lines, lock, enable) | Browser test |
 | Worker recovery: stream reconnects, orphaned jobs re-queued, heartbeat | Code + manual check |
+| Several workers with cameras split between them (sharding), worker status banner | Unit test + 2-worker run |
+| Training dataset export for Google Product Search and AWS Custom Labels | Automated test |
+| Low-stock email alerts to company admins (once per crossing, can be turned off) | Automated test |
 
 ## Built, needs your credentials or hardware to verify
 | Area | What is needed |
@@ -45,9 +48,8 @@ could not be tested without your accounts or devices. **Pending** = not built ye
 ## Pending (not built yet)
 | Area | Notes |
 |---|---|
-| Automatic image sync to Google Product Search / AWS Custom Labels datasets | Today: create the set/model in the cloud console |
+| Uploading the training dataset straight into your Google/AWS bucket | Today: download the zip and upload it (steps included) |
 | Custom YOLO detector fine-tuning | Needs labelled boxes and a GPU |
-| Several stream workers (camera sharding) | One worker today |
 | Direct Web Bluetooth (GATT) scanner connection | Keyboard-mode scanners work now |
 | Installable mobile app for background camera use | Browsers cannot use the camera in the background |
 | Payment gateway for subscriptions | Plans and limits are set manually by Super Admin |
